@@ -123,7 +123,16 @@ test('双账号端到端主链路：绑定 → 首页聚合 → 心情/纪念日
   assert.strictEqual(homeA.partner.openid, B);
   assert.deepStrictEqual(homeA.mood, { mine: null, partner: null });
   assert.deepStrictEqual(homeA.anniversary, { items: [] });
-  assert.deepStrictEqual(homeA.growth, { inFlight: 0, firstActiveTitle: null, awaitingConfirm: false, archivedCount: 0 });
+  assert.deepStrictEqual(homeA.growth, {
+    inFlight: 0,
+    firstActiveTitle: null,
+    awaitingConfirm: false,
+    awaitingConfirmCount: 0,
+    awaitingMyConfirmCount: 0,
+    awaitingPartnerConfirmCount: 0,
+    undoneCount: 0,
+    archivedCount: 0,
+  });
   assert.deepStrictEqual(homeA.diary, {
     mineWritten: false,
     partnerWritten: false,

@@ -498,7 +498,10 @@ test('home.get: 没有进行中的任务时 firstActiveTitle 为 null；未绑�
 
   const res = await homeHandler.get({}, ctx);
   assert.strictEqual(res.growth.firstActiveTitle, null, '只有待认领的，没有进行中的');
-  assert.strictEqual(res.growth.awaitingConfirm, true);
+  // M15.1：g_b 是 oA 自己起草的，对 oA 属于「等 TA 认领」，不是「等我认领」
+  assert.strictEqual(res.growth.awaitingConfirm, false);
+  assert.strictEqual(res.growth.awaitingMyConfirmCount, 0);
+  assert.strictEqual(res.growth.awaitingPartnerConfirmCount, 1);
 
   // 未绑定：整块 null（不用查库）
   const { ctx: unbound } = makeCtx({ users: [{ _id: 'oA', coupleId: null }] });

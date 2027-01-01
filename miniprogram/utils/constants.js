@@ -70,8 +70,9 @@ const LIMITS = {
   // 纪念日（文档 5.3.5 / 6.5）：标题 ≤12 字、每对最多 8 个自定义纪念日
   anniversaryTitle: 12,
   anniversaryCount: 8,
-  // 记账本（文档 6.5 / 7.13）：备注 ≤30 字、单笔 1 分–10,000 元、每人每月 60 笔
+  // 记账本（文档 6.5 / 7.13）：备注 ≤30 字、单笔 1 分–10,000 元、每人每月 60 笔；拒绝理由 ≤50 字（M15）
   ledgerNote: 30,
+  ledgerRejectReason: 50,
   ledgerAmountMin: 1,
   ledgerAmountMax: 1000000,
   ledgerMonthCount: 60,
@@ -109,6 +110,14 @@ const GROWTH_CATEGORIES = [
   { key: 'other', label: '其他', emoji: '📦' },
 ];
 
+/**
+ * 成长任务类型（M15，文档 18.4）：单次任务 / 每日更新任务。
+ */
+const GROWTH_MODES = [
+  { key: 'once', label: '单次任务', emoji: '📌', desc: '完成后各写收获归档' },
+  { key: 'daily', label: '每日更新', emoji: '🔁', desc: '每天 00:00 自动重置打卡' },
+];
+
 const DEFAULT_AVATAR = '/images/avatars/default.png';
 
 module.exports = {
@@ -122,5 +131,6 @@ module.exports = {
   LIMITS,
   LEDGER_CATEGORIES,
   GROWTH_CATEGORIES,
+  GROWTH_MODES,
   DEFAULT_AVATAR,
 };

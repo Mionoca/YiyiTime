@@ -355,7 +355,9 @@ test('growth.list：待认领排前面，stats 与订阅额度一起返回', asy
   const res = await h.callAs(A, 'growth.list');
   assert.strictEqual(res.ok, true, JSON.stringify(res));
   assert.deepStrictEqual(res.data.items.map((item) => item.taskId), ['g_confirm', 'g_active']);
-  assert.deepStrictEqual(res.data.stats, { inFlight: 2, awaitingConfirm: 1, archivedCount: 1 });
+  assert.deepStrictEqual(res.data.stats, {
+    inFlight: 2, awaitingConfirm: 1, awaitingMyConfirm: 0, awaitingPartnerConfirm: 1, undoneCount: 1, archivedCount: 1,
+  });
   assert.strictEqual(res.data.subConfigured, false, '没配模板要如实告诉客户端');
   assert.strictEqual(res.data.subQuota, 0);
   assert.strictEqual(res.data.subQuotaMax, 7);

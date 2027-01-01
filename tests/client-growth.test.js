@@ -170,7 +170,7 @@ test('growth: 起草把首尾空格去掉后提交，成功后关弹层并刷新
 
     const add = calls.find((c) => c.action === 'growth.add');
     assert.deepStrictEqual(add.payload, {
-      title: '一起跑步', category: 'sport', myPart: '早上', partnerPart: '', note: '',
+      title: '一起跑步', category: 'sport', mode: 'once', myPart: '早上', partnerPart: '', note: '',
     });
     assert.strictEqual(page.data.formOpen, false);
     assert.ok(toasts.some((t) => t.title.indexOf('起草好了') !== -1));
@@ -220,6 +220,32 @@ test('growth: 认领成功后刷新，并在额度不足时问一次订阅授权
     assert.deepStrictEqual(subscribe[0], ['tpl_growth']);
     assert.deepStrictEqual(calls.find((c) => c.action === 'reminder.grant').payload, { template: 'task' });
     assert.strictEqual(page.data.subQuota, 1);
+  } finally {
+    h.restoreWx();
+  }
+});
+
+test('growth: 认领成功给一次轻振动；在「我的」关掉后不再振动（文档 8.9）', async () => {
+  const pulses = [];
+  const stored = {};
+  const haptics = require('../miniprogram/utils/haptics');
+  const box = setup({
+    'growth.list': () => listRes([task({ createdByMe: false })], { subConfigured: false }),
+    'growth.confirm': () => ({ task: task({ status: 'active' }) }),
+  }, {
+    getStorageSync: (key) => stored[key],
+    setStorageSync: (key, value) => { stored[key] = value; },
+    vibrateShort: (opts) => pulses.push(opts && opts.type),
+  });
+  try {
+    await box.page.load();
+    await box.page.onConfirm({ detail: { task: box.page.data.items[0] } });
+    assert.deepStrictEqual(pulses, ['light'], '认领成功要轻振动一次');
+
+    // 「我的 → 振动反馈」关掉后，同一个动作不能再振动
+    haptics.setEnabled(false);
+    await box.page.onConfirm({ detail: { task: box.page.data.items[0] } });
+    assert.deepStrictEqual(pulses, ['light'], '关掉开关后不能再振动');
   } finally {
     h.restoreWx();
   }

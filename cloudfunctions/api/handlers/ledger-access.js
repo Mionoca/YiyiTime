@@ -11,12 +11,14 @@
 const crypto = require('crypto');
 const { AppError } = require('../lib/errors');
 const validate = require('../lib/validate');
+const security = require('../lib/security');
 const relation = require('../lib/relation');
 const time = require('../lib/time');
 const { isDocumentMissing } = require('../lib/db-util');
 
 const SCOPES = ['temp', 'permanent'];
 const REQUEST_ID_MAX = 64;
+const REJECT_REASON_MAX = 50;
 /** 一段关系的授权记录很少（申请几次 + 授权一两条），一次取回 20 条足够，超了取最新的 */
 const GRANT_MAX = 20;
 /** 临时授权时长：批准后 24 小时 */
@@ -88,7 +90,38 @@ function viewOf(doc, ctx, other) {
     other: other || { nickname: '', avatarFileID: '' },
     requestedAt: iso(doc.requestedAt),
     decidedAt: doc.decidedAt ? iso(doc.decidedAt) : null,
+    rejectReason: doc.rejectReason || '',
+    rejectReadAt: doc.rejectReadAt ? iso(doc.rejectReadAt) : null,
     expiresAt: doc.expiresAt ? iso(doc.expiresAt) : null,
+  };
+}
+
+/** 找到某申请人对某主人的最新一条申请（优先 requestedAt 更新，相同时保持 loadGrants 倒序首位） */
+function latestViewerGrant(grants, viewerOpenid, ownerOpenid) {
+  let best = null;
+  let bestMs = -Infinity;
+  for (const doc of grants) {
+    if (doc.viewerOpenid !== viewerOpenid || doc.ownerOpenid !== ownerOpenid) continue;
+    const ms = time.toMillis(doc.requestedAt);
+    const rank = Number.isFinite(ms) ? ms : -Infinity;
+    if (!best || rank > bestMs) {
+      best = doc;
+      bestMs = rank;
+    }
+  }
+  return best;
+}
+
+/** 申请人侧未读的被拒通知：仅当最新一条申请是 rejected 且 rejectReadAt 为空时返回 */
+function unreadRejectionOf(grants, viewerOpenid, ownerOpenid) {
+  if (!viewerOpenid || !ownerOpenid) return null;
+  const latest = latestViewerGrant(grants, viewerOpenid, ownerOpenid);
+  if (!latest || latest.status !== 'rejected' || latest.rejectReadAt) return null;
+  return {
+    requestId: latest._id,
+    rejectReason: latest.rejectReason || '',
+    decidedAt: latest.decidedAt ? iso(latest.decidedAt) : null,
+    requestedAt: iso(latest.requestedAt),
   };
 }
 
@@ -118,27 +151,31 @@ async function readGrant(ctx, requestId) {
 
 /**
  * 我看「对方账本」的权限快照（7.13 `ledger.list` 的 `permission` 字段同源）。
- * 返回 null = 从没申请过；status 只会是 none / pending / approved / expired
- * （rejected / revoked / cancelled 对申请人侧统一折叠成 none——页面只需要「能不能看、要不要重申」）。
+ * 返回 null = 从没申请过；status 会是 none / pending / approved / rejected / expired
+ * （M15：保留 rejected 与 rejectReason 让申请人明确知道被拒原因；revoked / cancelled 仍折叠成 none）。
  */
 async function permissionFor(ctx) {
   const partnerOpenid = relation.partnerOpenidOf(ctx);
   if (!partnerOpenid) return null;
   const grants = await loadGrants(ctx);
-  const doc = grants.find((item) => item.viewerOpenid === ctx.openid && item.ownerOpenid === partnerOpenid) || null;
+  const doc = latestViewerGrant(grants, ctx.openid, partnerOpenid);
   if (!doc) return null;
   await markExpiredIfNeeded(ctx, doc);
   const status = effectiveStatus(doc, ctx.now);
-  const folded = status === 'rejected' || status === 'revoked' || status === 'cancelled' ? 'none' : status;
+  const folded = status === 'revoked' || status === 'cancelled' ? 'none' : status;
   return {
+    requestId: doc._id,
     status: folded,
     scope: doc.scope === 'permanent' ? 'permanent' : 'temp',
     expiresAt: doc.expiresAt ? iso(doc.expiresAt) : null,
     requestedAt: iso(doc.requestedAt),
+    decidedAt: doc.decidedAt ? iso(doc.decidedAt) : null,
+    rejectReason: folded === 'rejected' ? (doc.rejectReason || '') : '',
+    rejectRead: folded === 'rejected' ? !!doc.rejectReadAt : false,
   };
 }
 
-/** home.get 的 ledgerAccess 区块（7.8）：一次查询算三个数，读预算 +1 */
+/** home.get 的 ledgerAccess 区块（7.8 / 18.6）：一次查询算三个数 + 未读被拒消息，读预算仍为 1 */
 async function homeAccess(ctx) {
   const partnerOpenid = relation.partnerOpenidOf(ctx);
   if (!partnerOpenid) return null;
@@ -154,7 +191,12 @@ async function homeAccess(ctx) {
       canViewPartner = true;
     }
   }
-  return { pendingIncoming, approvedIncoming, canViewPartner };
+  return {
+    pendingIncoming,
+    approvedIncoming,
+    canViewPartner,
+    unreadRejection: unreadRejectionOf(grants, ctx.openid, partnerOpenid),
+  };
 }
 
 /** 发起申请：同一对最多一条 pending / approved；approved 幂等返回，pending 报错 */
@@ -170,8 +212,7 @@ async function requestView(payload, ctx) {
   const coupleId = relation.coupleIdOf(ctx);
 
   const grants = await loadGrants(ctx);
-  const existing = grants.find((item) =>
-    item.viewerOpenid === ctx.openid && item.ownerOpenid === partnerOpenid) || null;
+  const existing = latestViewerGrant(grants, ctx.openid, partnerOpenid);
   if (existing) {
     const status = effectiveStatus(existing, ctx.now);
     if (status === 'approved') {
@@ -194,6 +235,8 @@ async function requestView(payload, ctx) {
     status: 'pending',
     requestedAt: ctx.now,
     decidedAt: null,
+    rejectReason: null,
+    rejectReadAt: null,
     expiresAt: null,
     updatedAt: ctx.now,
   };
@@ -232,6 +275,7 @@ async function viewRequests(payload, ctx) {
     granted,
     mine,
     canViewPartner: mine.length > 0,
+    unreadRejection: unreadRejectionOf(grants, ctx.openid, relation.partnerOpenidOf(ctx)),
     todayKey: time.dateKeyOf(ctx.now),
   };
 }
@@ -271,9 +315,17 @@ async function decideView(payload, ctx) {
     throw new AppError('LEDGER_ACCESS_STATE', '这个申请已经处理过了');
   }
 
+  let rejectReason = '';
+  if (!p.approve && p.rejectReason !== undefined && p.rejectReason !== null) {
+    rejectReason = validate.string(p.rejectReason, { field: '拒绝理由', max: REJECT_REASON_MAX });
+    if (rejectReason) await security.assertText(ctx, rejectReason, 'social');
+  }
+
   const data = {
     status: p.approve ? 'approved' : 'rejected',
     decidedAt: ctx.now,
+    rejectReason: p.approve ? null : (rejectReason || null),
+    rejectReadAt: null,
     updatedAt: ctx.now,
   };
   if (p.approve) data.expiresAt = expiresAtFor(doc.scope, ctx.now);
@@ -331,8 +383,37 @@ async function cancelView(payload, ctx) {
   return { request: viewOf(Object.assign({}, doc, data), ctx, partnerInfo(ctx)) };
 }
 
+/**
+ * 申请人标记被拒消息已读（M15.1 / 文档 18.6）：
+ * - 只允许申请人本人对 status=rejected 的记录调用；
+ * - 重复调用幂等；
+ * - 只写 rejectReadAt、不改 updatedAt，防止旧被拒记录在 updatedAt 倒序中反超更新的申请。
+ */
+async function ackReject(payload, ctx) {
+  const p = validate.asObject(payload);
+  ctx.requireBound();
+
+  const requestId = requestIdOf(p);
+  const doc = await readGrant(ctx, requestId);
+  if (!doc || doc.coupleId !== relation.coupleIdOf(ctx)) {
+    throw new AppError('LEDGER_ACCESS_NOT_FOUND', '这个申请找不到了');
+  }
+  if (doc.viewerOpenid !== ctx.openid) {
+    throw new AppError('FORBIDDEN', '只有申请人能标记这条消息已读');
+  }
+  if (doc.status !== 'rejected') {
+    throw new AppError('LEDGER_ACCESS_STATE', '这条申请不是被拒状态');
+  }
+  if (doc.rejectReadAt) {
+    return { request: viewOf(doc, ctx, partnerInfo(ctx)) };
+  }
+  const data = { rejectReadAt: ctx.now };
+  await ctx.db.collection('ledger_view_grants').doc(requestId).update({ data });
+  return { request: viewOf(Object.assign({}, doc, data), ctx, partnerInfo(ctx)) };
+}
+
 module.exports = {
-  requestView, viewRequests, decideView, revokeView, cancelView,
+  requestView, viewRequests, decideView, revokeView, cancelView, ackReject,
   permissionFor, homeAccess, loadGrants, effectiveStatus, isEffective,
   SCOPES, GRANT_MAX,
 };

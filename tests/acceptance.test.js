@@ -577,6 +577,8 @@ test('F7 手帐日记：默认私密 / 逐篇分享 / 三档解锁 / 500 字 / �
   // 月度心情日历：只统计自己的分值；同日有记录但没填分值 → score=null
   const month = todayKey.slice(0, 7);
   const dayOne = month + '-01';
+  // 每月 1 号当天 dayOne === todayKey，第二天用 02 号避免主键冲突
+  const secondDay = dayOne === todayKey ? month + '-02' : todayKey;
   h.reset({
     users: [userDoc(A, '小怡', COUPLE_ID), userDoc(B, '阿安', COUPLE_ID)],
     couples: [coupleDoc(COUPLE_ID)],
@@ -587,7 +589,7 @@ test('F7 手帐日记：默认私密 / 逐篇分享 / 三档解锁 / 500 字 / �
         unlockAt: past, sharedAt: null, createdAt: past, updatedAt: past,
       },
       {
-        _id: A + '_' + todayKey, coupleId: COUPLE_ID, authorOpenid: A, date: todayKey,
+        _id: A + '_' + secondDay, coupleId: COUPLE_ID, authorOpenid: A, date: secondDay,
         content: '今天', moodScore: 4, images: [], visibility: 'partner', unlockMode: 'day',
         unlockAt: past, sharedAt: past, createdAt: past, updatedAt: past,
       },
@@ -605,13 +607,13 @@ test('F7 手帐日记：默认私密 / 逐篇分享 / 三档解锁 / 500 字 / �
   assert.strictEqual(calendar.days[0].score, 2);
   assert.strictEqual(calendar.days[0].hasDiary, true);
   assert.strictEqual(calendar.days[0].shared, false);
-  assert.deepStrictEqual(calendar.stats.best, { date: todayKey, score: 4 });
+  assert.deepStrictEqual(calendar.stats.best, { date: secondDay, score: 4 });
   assert.deepStrictEqual(calendar.stats.lowest, { date: dayOne, score: 2 }, '对方的分值绝不进日历');
   assert.strictEqual(calendar.stats.recorded, 2);
   assert.strictEqual(calendar.stats.average, 3);
 
   const archive = await callAs(A, 'diary.archive', { year: Number(todayKey.slice(0, 4)) });
-  assert.deepStrictEqual(archive.items.map((item) => item.date), [dayOne, todayKey], '归档按日期升序');
+  assert.deepStrictEqual(archive.items.map((item) => item.date), [dayOne, secondDay], '归档按日期升序');
   assert.strictEqual(archive.count, 2, '只含自己的日记');
   assert.strictEqual(archive.truncated, false);
 

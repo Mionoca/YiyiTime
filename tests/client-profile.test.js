@@ -124,13 +124,13 @@ test('profile: 未绑定时清空天数/日期/纪念日，绑定状态文案正
   }
 });
 
-test('profile: 版本号取不到时显示「内测版」，取得到时显示 v 前缀', async () => {
+test('profile: 版本号取得到时显示 v 前缀，取不到就留空（不出现「内测版」）', async () => {
   installWx({});
   try {
     stubApi(baseHome());
     const page = newPage();
     await page.load();
-    assert.strictEqual(page.data.appVersion, '内测版');
+    assert.strictEqual(page.data.appVersion, '', '取不到版本号时要留空，模板据此整格不渲染');
 
     installWx({ getAccountInfoSync: () => ({ miniProgram: { version: '1.2.3' } }) });
     const page2 = newPage();

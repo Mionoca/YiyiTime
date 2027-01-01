@@ -9,6 +9,32 @@ const privacy = require('../../utils/privacy');
 
 const DEFAULT_AVATAR = constants.DEFAULT_AVATAR;
 
+/**
+ * 是不是跑在开发者工具的模拟器里（platform === 'devtools'）。
+ * 用到的地方只有头像裁剪：cropImage 的裁剪页是原生页面，模拟器里调不起来。
+ * getDeviceInfo 是 2.20.1+ 的接口，老基础库退回 getSystemInfoSync。
+ */
+function isDevtools() {
+  try {
+    if (typeof wx.getDeviceInfo === 'function') {
+      const info = wx.getDeviceInfo() || {};
+      if (info.platform) return info.platform === 'devtools';
+    }
+    if (typeof wx.getSystemInfoSync === 'function') {
+      const info = wx.getSystemInfoSync() || {};
+      return info.platform === 'devtools';
+    }
+  } catch (err) {
+    // 取不到环境信息就按真机处理，走正常裁剪
+  }
+  return false;
+}
+
+/** 用户主动取消（选图 / 裁剪页返回）不算错误，不该弹提示也不该退回原图上传 */
+function isUserCancel(err) {
+  return /cancel/i.test(String((err && err.errMsg) || ''));
+}
+
 Page({
   data: {
     loading: true,
@@ -30,7 +56,7 @@ Page({
     startDateSaving: false,
     defaultAvatar: DEFAULT_AVATAR,
     appVersion: '',
-    // 文档 8.9：振动反馈只用于抱抱 / 报平安成功，且可关闭
+    // 文档 8.9：振动反馈只用于关键动作（M14 起：一起变好认领成功一次），且可关闭
     hapticsEnabled: true,
     // 文档 11.6：数据与隐私说明（收集 / 不收集 / 用途 / 存储 / 删除数据）
     privacySheet: false,
@@ -87,10 +113,15 @@ Page({
     const stale = () => this._unloaded || token !== this._seq;
     try {
       // 提醒设置是「附加信息」：它失败不该让整个「我的」页打不开，所以单独 catch 成 null
-      const [home, rem] = await Promise.all([
+      // 不用数组解构：Babel 会为它注入 @babel/runtime/helpers/slicedToArray，
+      // 而该 helper 的嵌套依赖（./arrayWithHoles）在某些开发者工具版本下不会被打进包，
+      // 表现就是切页时 "module '@babel/runtime/helpers/arrayWithHoles.js' is not defined"。
+      const results = await Promise.all([
         api.call('home.get'),
         api.call('reminder.get').catch(() => null),
       ]);
+      const home = results[0];
+      const rem = results[1];
       if (stale()) return;
       const user = home.user || {};
       const unbind = this.unbindView(home);
@@ -141,7 +172,7 @@ Page({
     }
   },
 
-  /** 关于里显示版本号（文档 8.3.6）；开发者工具/体验版取不到时退回「内测版」 */
+  /** 关于里显示版本号（文档 8.3.6）；取不到（开发者工具 / 体验版）就不显示，不编「内测版」 */
   getAppVersion() {
     try {
       if (wx.getAccountInfoSync) {
@@ -152,10 +183,10 @@ Page({
     } catch (err) {
       // 取不到不影响页面
     }
-    return '内测版';
+    return '';
   },
 
-  /** 文档 8.9：开关只影响抱抱 / 报平安成功的轻振动，不影响其它交互 */
+  /** 文档 8.9：开关只影响「一起变好」认领成功的轻振动，不影响其它交互 */
   onToggleHaptics(e) {
     const enabled = !!(e && e.detail && e.detail.value);
     if (!haptics.setEnabled(enabled)) {
@@ -259,22 +290,38 @@ Page({
    * 头像容器是圆的，最终必须裁成 1:1；但「脸在哪」交给用户自己框，
    * 不用 aspectFill 硬居中（竖构图会切掉额头 / 下巴）。
    * 基础库 < 2.26 没有 wx.cropImage 时直接上传原图，展示侧偏上对齐兜底。
+   *
+   * 两条降级（M14 修订）：开发者工具的模拟器里 cropImage 调得起来却**不回任何回调**
+   * ——既不 success 也不 fail，表现就是「选完图什么都没发生、头像还是旧的」。
+   * 所以 devtools 直接跳过裁剪传原图；真机上裁剪失败（非用户取消 / 返回空路径）
+   * 同样退回原图。绝不让这条链路静默死掉：用户点了保存，就必须有结果。
    */
   cropThenUpload(filePath) {
-    if (typeof wx.cropImage !== 'function') {
+    if (typeof wx.cropImage !== 'function' || isDevtools()) {
       this.onChooseAvatar({ detail: { avatarUrl: filePath } });
       return;
     }
-    wx.cropImage({
-      src: filePath,
-      cropScale: '1:1',
-      success: (res) => {
-        const path = (res && res.tempFilePath) || '';
-        if (path) this.onChooseAvatar({ detail: { avatarUrl: path } });
-      },
-      // 用户在裁剪页取消：保留原头像，不提示（取消不是错误）
-      fail: () => {},
-    });
+    const fallback = () => this.onChooseAvatar({ detail: { avatarUrl: filePath } });
+    try {
+      wx.cropImage({
+        src: filePath,
+        cropScale: '1:1',
+        success: (res) => {
+          const cropped = (res && res.tempFilePath) || '';
+          // 裁剪页偶尔给空路径：宁可传原图，也不要把这次操作吞掉
+          this.onChooseAvatar({ detail: { avatarUrl: cropped || filePath } });
+        },
+        // 用户在裁剪页取消：保留原头像，不提示（取消不是错误）；
+        // 其它失败（环境不支持 / 图片过大等）退回原图，别让用户以为点了没反应
+        fail: (err) => {
+          if (isUserCancel(err)) return;
+          fallback();
+        },
+      });
+    } catch (err) {
+      // 少数基础库版本 cropImage 会同步抛错（不回调 fail）
+      fallback();
+    }
   },
 
   /** 注销入口（M14 / 17.8）：先讲影响，再要求输入「注销」二次确认 */
@@ -455,8 +502,9 @@ Page({
     const want = !!(e && e.detail && e.detail.value);
     const prev = this.data.reminder;
     if (this.data.reminderSaving) return;
-    if (!prev.configured) {
-      // switch 是 disabled 的，正常点不到；这里兜住从代码 / 无障碍通道触发的情况
+    // 模板没配时只挡「打开」：存量已经开着、但模板被停用的用户必须能把开关关掉，
+    // 否则会一直收到一条自己取消不了的提醒
+    if (!prev.configured && want) {
       this.setData({ reminder: Object.assign({}, prev, { enabled: false }) });
       this.toast('提醒还没开通');
       return;

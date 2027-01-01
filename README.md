@@ -46,7 +46,7 @@ YiyiTime/
 ├─ scripts/
 │  ├─ check-secrets.js              # 推送前扫描环境 ID / 密钥
 │  └─ release-check.js              # M6 静态预检（页面/组件路径与作用域/隐私接线/敏感日志/密钥/部署配置/图片资源与包体/未处理 Promise/客户端云访问边界）
-└─ docs/                            # 文档索引、技术设计文档、开发进度、真机验收清单、archive/ 归档
+└─ docs/                            # 技术设计文档、开发进度（仅保留两份核心活文档）
 ```
 
 ## 本地开发
@@ -85,7 +85,7 @@ YiyiTime/
 ## 测试
 
 ```bash
-node --test tests/*.test.js       # 自动发现 tests/*.test.js（Node 22 实测 743 个用例）
+node --test tests/*.test.js       # 自动发现 tests/*.test.js（Node 22 实测 748 个用例）
 # 或只跑一个文件：node tests/anniversary.test.js
 ```
 
@@ -105,7 +105,7 @@ node scripts/release-check.js   # 页面/组件路径与注册（`usingComponent
 ```
 
 `release-check.js` 会额外打印云开发控制台待办（集合/索引/部署/超时与内存/隐私指引/真机验收），手动项清单见
-[docs/M6-真机验收与发布.md](docs/M6-真机验收与发布.md)。
+[docs/开发进度.md](docs/开发进度.md) 第 2.1 节与 [docs/技术设计文档.md](docs/技术设计文档.md) 第 14 章。
 
 ## 开发约定
 
@@ -121,8 +121,5 @@ node scripts/release-check.js   # 页面/组件路径与注册（`usingComponent
 
 ## 进度与文档
 
-- 文档索引（哪份看什么）：[`docs/README.md`](docs/README.md)
-- 技术设计文档（契约唯一真相，v0.2.0）：`docs/技术设计文档.md`
-- 开发进度与项目现状（**做到哪了 / 还剩什么 / 已知偏差**）：`docs/开发进度.md`
-- 双人真机验收与发布清单（边做边打勾）：`docs/M6-真机验收与发布.md`
-- 2026-11-18 合并前的旧文档（逐轮明细、M11 增补稿、旧交接说明）：`docs/archive/2026-11-18/`
+- 技术设计文档（契约唯一真相，v0.4.0）：[`docs/技术设计文档.md`](docs/技术设计文档.md)
+- 开发进度与项目现状（**做到哪了 / 还剩什么 / 控制台配置与已知偏差**）：[`docs/开发进度.md`](docs/开发进度.md)

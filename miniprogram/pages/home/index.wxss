@@ -55,7 +55,8 @@
 /* 细提示条（M9 解绑 / M13 账本申请，文档 9.2 第 0 位与第 0.6 位）：
    两条同构——同样的尺寸、间距、虚线边，只有配色不同；结构写一份，配色各自覆盖 */
 .unbind-bar,
-.ledger-bar {
+.ledger-bar,
+.ledger-reject-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -65,8 +66,9 @@
   border-radius: var(--radius-md);
 }
 
-/* 解绑：红虚线 + 白底，语气最重 */
-.unbind-bar {
+/* 解绑与账本被拒：红虚线 + 白底 */
+.unbind-bar,
+.ledger-reject-bar {
   background-color: var(--card);
 }
 
@@ -77,13 +79,15 @@
 }
 
 .unbind-bar__text,
-.ledger-bar__text {
+.ledger-bar__text,
+.ledger-reject-bar__text {
   flex: 1;
   min-width: 0;
   font-size: 24rpx;
 }
 
-.unbind-bar__text {
+.unbind-bar__text,
+.ledger-reject-bar__text {
   color: var(--danger);
 }
 
@@ -92,7 +96,8 @@
 }
 
 .unbind-bar__btn,
-.ledger-bar__btn {
+.ledger-bar__btn,
+.ledger-reject-bar__btn {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -473,24 +478,51 @@
   z-index: 4;
 }
 
-/* ── 四宫格「一起变好」待认领角标（M14 / 17.4）────────────── */
-/* 只做视觉角标，整格仍是同一个点击热区；不只靠颜色，配 ! 字符 */
+/* ── 四宫格「愿望清单」「一起变好」右上角状态标志（M14 / M15 / 18.3）── */
+/* 只做视觉角标，整格仍是同一个点击热区；不只靠颜色，配文字与数字 */
+.grid__item--wish,
 .grid__item--growth {
   position: relative;
 }
 
-.grid__badge {
+.grid__badges {
   position: absolute;
   top: 12rpx;
   right: 12rpx;
-  min-width: 32rpx;
-  height: 32rpx;
-  padding: 0 8rpx;
-  font-size: 22rpx;
+  max-width: calc(100% - 72rpx);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6rpx;
+}
+
+.grid__badge {
+  height: 34rpx;
+  padding: 0 10rpx;
+  font-size: 20rpx;
   font-weight: 800;
-  line-height: 32rpx;
+  line-height: 30rpx;
   text-align: center;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.grid__badge--confirm {
   color: var(--card);
   background-color: var(--danger);
-  border-radius: 16rpx;
+  border: 2rpx dashed var(--danger);
+}
+
+.grid__badge--waiting {
+  color: var(--muted);
+  background-color: var(--wall);
+  border: 2rpx dashed var(--ink-faint);
+}
+
+.grid__badge--undone {
+  color: var(--ink);
+  background: var(--marker-yellow);
+  border: 2rpx dashed var(--line);
 }

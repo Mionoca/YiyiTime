@@ -39,7 +39,10 @@ function buildCalendarGrid(calendar, todayKey) {
     return { cells: [], days: [] };
   }
   const first = calendar.days[0].date;
-  const [year, month] = first.split('-').map(Number);
+  // 同上：避免数组解构触发 slicedToArray helper 注入
+  const parts = first.split('-').map(Number);
+  const year = parts[0];
+  const month = parts[1];
   const offset = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
   const cells = [];
   for (let i = 0; i < offset; i += 1) cells.push({ key: 'blank_' + i, blank: true });

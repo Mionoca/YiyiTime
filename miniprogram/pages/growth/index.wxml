@@ -19,7 +19,7 @@
       >成长日志</view>
     </view>
     <view class="head__sub" wx:if="{{seg === 'pool' && stats.inFlight > 0}}">
-      在档 {{stats.inFlight}} / {{inFlightMax}} 件<text wx:if="{{stats.awaitingConfirm > 0}}">，{{stats.awaitingConfirm}} 件等认领</text>
+      在档 {{stats.inFlight}} / {{inFlightMax}} 件<text wx:if="{{stats.awaitingMyConfirm > 0}}">，{{stats.awaitingMyConfirm}} 件等你认领</text><text wx:if="{{stats.awaitingPartnerConfirm > 0}}">，{{stats.awaitingPartnerConfirm}} 件等 TA 认领</text><text wx:if="{{stats.awaitingConfirm > 0 && !stats.awaitingMyConfirm && !stats.awaitingPartnerConfirm}}">，{{stats.awaitingConfirm}} 件等认领</text>
     </view>
     <view class="head__sub" wx:elif="{{seg === 'log' && stats.archivedCount > 0}}">
       已经一起收了 {{stats.archivedCount}} 件
@@ -135,6 +135,23 @@
           data-field="title"
           bindinput="onFormInput"
         />
+      </view>
+
+      <view class="field">
+        <text class="field__label">任务类型</text>
+        <view class="chips">
+          <view
+            class="chip {{form.mode === item.key ? 'is-on' : ''}} {{editingLockedMode ? 'is-disabled' : ''}}"
+            wx:for="{{modes}}"
+            wx:key="key"
+            data-key="{{item.key}}"
+            bindtap="onPickMode"
+            aria-role="radio"
+            aria-checked="{{form.mode === item.key}}"
+            aria-disabled="{{editingLockedMode}}"
+          >{{item.emoji}} {{item.label}}</view>
+        </view>
+        <view class="field__sub">{{form.mode === 'daily' ? '每天 00:00 自动重置为待完成，可每日打卡' : '完成后双方各写一句收获，自动收进成长日志'}}</view>
       </view>
 
       <view class="field">

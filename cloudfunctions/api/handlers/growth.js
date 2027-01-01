@@ -29,6 +29,8 @@ const growthSub = require('../lib/growth-sub');
 
 /** 五个分类：客户端常量 GROWTH_CATEGORIES 与这里双向一致（同 LEDGER_CATEGORIES 模式） */
 const CATEGORIES = ['learn', 'sport', 'money', 'habit', 'other'];
+/** 任务类型（M15）：单次任务 / 每日更新任务 */
+const MODES = ['once', 'daily'];
 /** 在档状态：这三态占「10 件」名额，archived 不占 */
 const IN_FLIGHT = ['confirming', 'active', 'harvesting'];
 const TITLE_MAX = 30;
@@ -55,6 +57,23 @@ function taskIdOf(p) {
   return id;
 }
 
+function modeOf(doc) {
+  return doc && doc.mode === 'daily' ? 'daily' : 'once';
+}
+
+function isDoneToday(doc, todayKey) {
+  return modeOf(doc) === 'daily' && doc.lastDoneDate === todayKey;
+}
+
+/** 已认领且当前自然日未完成的任务（M15：单次看 active/harvesting，每日看今日是否未打卡） */
+function isUndone(doc, todayKey) {
+  if (!doc || doc.status === 'confirming' || doc.status === 'archived') return false;
+  if (modeOf(doc) === 'daily') {
+    return doc.status === 'active' && doc.lastDoneDate !== todayKey;
+  }
+  return doc.status === 'active' || doc.status === 'harvesting';
+}
+
 async function add(payload, ctx) {
   ctx.requireBound();
   const p = validate.asObject(payload);
@@ -66,6 +85,9 @@ async function add(payload, ctx) {
   }
   const title = validate.string(p.title, { field: '这件事', max: TITLE_MAX });
   const category = validate.oneOf(p.category, CATEGORIES, '分类');
+  const mode = p.mode === undefined || p.mode === null
+    ? 'once'
+    : validate.oneOf(p.mode, MODES, '任务类型');
   const myPart = validate.string(p.myPart, { field: '我的部分', max: PART_MAX });
   const partnerPart = validate.string(p.partnerPart, { field: 'TA 的部分', max: PART_MAX });
   const note = validate.string(p.note, { field: '备注', max: NOTE_MAX });
@@ -89,12 +111,15 @@ async function add(payload, ctx) {
     createdBy: ctx.openid,
     title,
     category,
+    mode,
     // 起草者视角的 myPart 就是 creatorPart；落库后所有视角都由 viewOf 现算
     creatorPart: myPart,
     partnerPart,
     note,
     status: 'confirming',
     archivedType: null,
+    lastDoneDate: null,
+    doneDays: 0,
     creatorHarvest: null,
     partnerHarvest: null,
     creatorReview: null,
@@ -166,6 +191,16 @@ async function update(payload, ctx) {
     data.category = validate.oneOf(p.category, CATEGORIES, '分类');
     touched = true;
   }
+  if (p.mode !== undefined && p.mode !== null) {
+    const nextMode = validate.oneOf(p.mode, MODES, '任务类型');
+    if (nextMode !== modeOf(doc)) {
+      if (doc.status !== 'confirming') {
+        throw new AppError('GROWTH_STATE_INVALID', '认领后不能改任务类型');
+      }
+      data.mode = nextMode;
+      touched = true;
+    }
+  }
   // 入参是「调用者视角」的 myPart / partnerPart，落库时按是不是起草者换成 creator* / partner*
   if (p.myPart !== undefined && p.myPart !== null) {
     const value = validate.string(p.myPart, { field: '我的部分', max: PART_MAX });
@@ -223,6 +258,28 @@ async function done(payload, ctx) {
     const doc = await txTask(transaction, taskId);
     if (!doc) throw new AppError('GROWTH_NOT_FOUND', '这件事找不到了');
     if (doc.coupleId !== coupleId) throw new AppError('FORBIDDEN', '这件事不属于你们');
+    if (modeOf(doc) === 'daily') {
+      if (doc.status !== 'active') {
+        throw new AppError('GROWTH_STATE_INVALID',
+          doc.status === 'confirming' ? '这件事还没一起认领' : '这件事已经收进成长日志了');
+      }
+      const todayKey = time.dateKeyOf(ctx.now);
+      if (doc.lastDoneDate === todayKey) {
+        result = doc;                    // 幂等：今天已经打过卡了
+        shouldNotify = false;
+        return;
+      }
+      const next = {
+        lastDoneDate: todayKey,
+        doneDays: (typeof doc.doneDays === 'number' ? doc.doneDays : 0) + 1,
+        doneAt: ctx.now,
+        updatedAt: ctx.now,
+      };
+      await transaction.collection('growth_tasks').doc(taskId).update({ data: next });
+      result = Object.assign({}, doc, next);
+      shouldNotify = true;
+      return;
+    }
     if (doc.status === 'harvesting') {
       result = doc;                    // 幂等：已经在写收获了
       shouldNotify = false;            // 事务重试进来时也别把提醒再发一次
@@ -338,18 +395,27 @@ async function list(payload, ctx) {
   ]);
   const docs = (res && res.data) || [];
 
-  // 等人的事最要紧：confirming 排前面，其余按起草时间升序
+  // 等我认领最要紧（rank 0），其次等 TA 认领（rank 1），其余按起草时间升序
   const sorted = docs.slice().sort((a, b) => {
-    const rank = (doc) => (doc.status === 'confirming' ? 0 : 1);
+    const rank = (doc) => {
+      if (doc.status !== 'confirming') return 2;
+      return doc.createdBy !== ctx.openid ? 0 : 1;
+    };
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
     return time.toMillis(a.createdAt) - time.toMillis(b.createdAt);
   });
 
+  const todayKey = time.dateKeyOf(ctx.now);
+  const awaitingMyConfirm = docs.filter((doc) => doc.status === 'confirming' && doc.createdBy !== ctx.openid).length;
+  const awaitingPartnerConfirm = docs.filter((doc) => doc.status === 'confirming' && doc.createdBy === ctx.openid).length;
   return {
     items: sorted.map((doc) => viewOf(doc, ctx)),
     stats: {
       inFlight: docs.length,
-      awaitingConfirm: docs.filter((doc) => doc.status === 'confirming').length,
+      awaitingConfirm: awaitingMyConfirm + awaitingPartnerConfirm,
+      awaitingMyConfirm,
+      awaitingPartnerConfirm,
+      undoneCount: docs.filter((doc) => isUndone(doc, todayKey)).length,
       archivedCount: (archivedRes && archivedRes.total) || 0,
     },
     // 订阅授权时机由客户端决定（文档 8.3.10）：额度低于 2 才弹，所以这里带上自己的额度。
@@ -468,10 +534,16 @@ function reviewOf(doc, mine) {
 function viewOf(doc, ctx) {
   const mine = doc.createdBy === ctx.openid;
   const parts = partsOf(doc, mine);
+  const mode = modeOf(doc);
+  const todayKey = time.dateKeyOf(ctx.now);
   return {
     taskId: doc._id,
     title: doc.title || '',
     category: doc.category || 'other',
+    mode,
+    doneToday: isDoneToday(doc, todayKey),
+    doneDays: typeof doc.doneDays === 'number' ? doc.doneDays : 0,
+    lastDoneDate: doc.lastDoneDate || null,
     myPart: parts.myPart,
     partnerPart: parts.partnerPart,
     note: doc.note || '',
@@ -504,6 +576,8 @@ function logViewOf(doc, ctx) {
     taskId: doc._id,
     title: doc.title || '',
     category: doc.category || 'other',
+    mode: modeOf(doc),
+    doneDays: typeof doc.doneDays === 'number' ? doc.doneDays : 0,
     archivedType: done ? 'done' : 'reviewed',
     myPart: parts.myPart,
     partnerPart: parts.partnerPart,
@@ -517,6 +591,6 @@ function logViewOf(doc, ctx) {
 
 module.exports = {
   add, confirm, update, remove, done, harvest, review, list, log,
-  CATEGORIES, IN_FLIGHT, IN_FLIGHT_MAX, TITLE_MAX, PART_MAX, NOTE_MAX, TEXT_MAX,
-  LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, viewOf, logViewOf,
+  CATEGORIES, MODES, IN_FLIGHT, IN_FLIGHT_MAX, TITLE_MAX, PART_MAX, NOTE_MAX, TEXT_MAX,
+  LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, viewOf, logViewOf, isUndone,
 };

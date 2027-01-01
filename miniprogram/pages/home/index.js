@@ -2,13 +2,12 @@ const api = require('../../utils/api');
 const constants = require('../../utils/constants');
 const timeUtil = require('../../utils/time');
 const tabbar = require('../../utils/tabbar');
+const permissionCache = require('../../utils/permission-cache');
 
 const DEFAULT_AVATAR = constants.DEFAULT_AVATAR;
 const MOODS = constants.MOODS;
 // 卡片入场 300ms（文档 9.7），多留 20ms 再摘 class
 const CARD_ENTER_MS = 320;
-/** 先停一下（M11）：三档时长与和好卡文案（与服务端 DURATIONS / CHOICES 同源，见 7.17） */
-/** 便签倒计时本地每分钟重算一次（文档 9.3：不轮询服务端，只用来展示） */
 
 /** 未绑定 / 邀请中的文案（文档 9.12） */
 const BIND_TEXT = {
@@ -72,9 +71,10 @@ Page({
     cards: [],
     cardIndex: 0,
     cardCount: 0,
-    // 四个入口的状态摘要（文档 9.2）
+    // 四个入口的状态摘要（文档 9.2 / 18.3）
     diarySub: '今天还没写',
     wishSub: '还没有愿望',
+    wishUndone: 0,
     // 未绑定 / 邀请中
     bindTitle: UNBOUND_TEXT.title,
     bindSub: UNBOUND_TEXT.sub,
@@ -85,10 +85,17 @@ Page({
     // 账本申请提示条（M13 / 文档 9.2 第 0.6 位、7.19）：TA 申请看我的账本且待处理时出现
     ledgerNotice: false,
     ledgerNoticeText: '',
-    // 一起变好（M11.4；M14 起从独立卡片改为四宫格第三格，17.4）
+    // 账本被拒未读提示条（M15.1 / 文档 18.6）：申请人点开看拒绝理由后调用 ledger.ackReject 消失
+    ledgerRejectNotice: null,
+    ledgerRejectSheet: false,
+    ledgerRejectDetail: null,
+    // 一起变好（M11.4；M14 起从独立卡片改为四宫格第三格，17.4；M15.1 区分待我认领/等TA认领/未完成，18.6）
     growthTitle: '',
     growthSub: '',
     growthAwaiting: false,
+    growthAwaitingCount: 0,
+    growthAwaitingPartnerCount: 0,
+    growthUndoneCount: 0,
   },
 
   onLoad() {
@@ -150,6 +157,7 @@ Page({
         // 已有更新请求发出时，旧请求的失败不打扰用户
         if (seq !== this._loadSeq) return;
         this.loadingPromise = null;
+        console.error('[home.load]', (err && err.code) || (err && err.name) || 'unknown', (err && err.message) || '');
         if (silent && this.data.home) {
           // 文档 12.9：静默刷新失败保留旧卡片，toast 不打断，另给持久的恢复入口
           this.setData({ refreshError: '小屋的门卡住了' });
@@ -188,6 +196,7 @@ Page({
       shareCode: (home.bind && home.bind.state === 'code_created' && home.bind.pending && home.bind.pending.code) || '',
       diarySub: diarySubText(home.couple, diary),
       wishSub: wishSubText(wish),
+      wishUndone: (home.couple && wish) ? Math.max(0, (wish.total || 0) - (wish.done || 0)) : 0,
     };
 
     // 解绑提示条：只有「对方发起」才提示（自己发起的去「我的」撤回，首页不重复打扰）。
@@ -204,14 +213,33 @@ Page({
     patch.ledgerNoticeText = patch.ledgerNotice
       ? (pendingIncoming > 1 ? 'TA 想看看你的账本（' + pendingIncoming + ' 条待处理）' : 'TA 想看看你的账本')
       : '';
+    patch.ledgerRejectNotice = (ledgerAccess && ledgerAccess.unreadRejection) || null;
 
-    // 一起变好（M11.4 / 文档 7.18）：未绑定、单块降级 null 都按「没有任务」处理
+    // 一起变好（M11.4 / 文档 7.18 / 18.3 / 18.6）：区分「等我认领」与「等 TA 认领」
     const growth = home.couple ? (home.growth || null) : null;
+    const growthAwaitingCount = growth
+      ? (typeof growth.awaitingMyConfirmCount === 'number'
+        ? Math.max(0, growth.awaitingMyConfirmCount)
+        : (typeof growth.awaitingConfirmCount === 'number'
+          ? Math.max(0, growth.awaitingConfirmCount)
+          : (growth.awaitingConfirm ? 1 : 0)))
+      : 0;
+    const growthAwaitingPartnerCount = growth && typeof growth.awaitingPartnerConfirmCount === 'number'
+      ? Math.max(0, growth.awaitingPartnerConfirmCount)
+      : 0;
+    const growthUndoneCount = growth && typeof growth.undoneCount === 'number'
+      ? Math.max(0, growth.undoneCount)
+      : 0;
     patch.growthTitle = growth
-      ? (growth.firstActiveTitle || (growth.awaitingConfirm ? '有件事在等你认领' : '还没有一起在做的事'))
+      ? (growth.firstActiveTitle || (growthAwaitingCount > 0
+        ? '有件事在等你认领'
+        : (growthAwaitingPartnerCount > 0 ? '有件事在等 TA 认领' : '还没有一起在做的事')))
       : '';
     patch.growthSub = growthSubText(growth);
-    patch.growthAwaiting = !!(growth && growth.awaitingConfirm);
+    patch.growthAwaiting = growthAwaitingCount > 0;
+    patch.growthAwaitingCount = growthAwaitingCount;
+    patch.growthAwaitingPartnerCount = growthAwaitingPartnerCount;
+    patch.growthUndoneCount = growthUndoneCount;
 
     const bindState = (home.bind && home.bind.state) || 'unbound';
     if (!home.couple) {
@@ -339,6 +367,49 @@ Page({
     wx.switchTab({ url: constants.ROUTES.ledger });
   },
 
+  /** 账本被拒未读提示条（M15.1）：点开查看拒绝理由，并立即标记已读让提示消失 */
+  onTapLedgerRejectNotice() {
+    const notice = this.data.ledgerRejectNotice;
+    if (!notice || !notice.requestId) return;
+    const todayKey = (this.data.home && this.data.home.todayKey) || timeUtil.todayKey();
+    this.setData({
+      ledgerRejectSheet: true,
+      ledgerRejectDetail: {
+        requestId: notice.requestId,
+        rejectReason: notice.rejectReason || '',
+        timeText: notice.decidedAt ? timeUtil.formatTime(notice.decidedAt, todayKey) : '',
+      },
+    });
+    return this.ackLedgerRejection(notice.requestId);
+  },
+
+  async ackLedgerRejection(requestId) {
+    if (!requestId || this._ackingRejectId === requestId) return;
+    this._ackingRejectId = requestId;
+    try {
+      await api.call('ledger.ackReject', { requestId });
+      if (this._unloaded) return;
+      this._pendingAckRejectId = '';
+      this.setData({ ledgerRejectNotice: null });
+      const snap = permissionCache.read();
+      if (snap && snap.status === 'rejected' && (!snap.requestId || snap.requestId === requestId)) {
+        permissionCache.write(Object.assign({}, snap, { rejectRead: true }));
+      }
+    } catch (err) {
+      // 网络失败时留待关闭弹层重试，不中断查看理由
+      this._pendingAckRejectId = requestId;
+    } finally {
+      if (this._ackingRejectId === requestId) this._ackingRejectId = '';
+    }
+  },
+
+  onCloseLedgerReject() {
+    this.setData({ ledgerRejectSheet: false });
+    if (this._pendingAckRejectId) {
+      return this.ackLedgerRejection(this._pendingAckRejectId);
+    }
+  },
+
   /** 点我的头像：打开心情打卡弹层 */
   onTapMyAvatar() {
     const home = this.data.home;
@@ -456,7 +527,7 @@ Page({
   },
 
   /**
-   * 四个入口（文档 9.2）：日记 / 愿望 / 报平安 / 心情记录都是普通页面，navigateTo 进入；
+   * 四个入口（文档 9.2）：日记 / 愿望 / 一起变好 / 心情记录都是普通页面，navigateTo 进入；
    * 仍然先判 isTabRoute，将来把它们收进 tabBar 也只改 TAB_ROUTES。
    * 没绑定时不跳转，只提示 —— 进去也全是空态。
    */
@@ -562,11 +633,20 @@ function wishSubText(wish) {
   return wish.done + '/' + wish.total + ' 完成';
 }
 
-/** 成长卡摘要（文档 7.18）：待认领最要紧，其次在档件数与日志条数 */
+/** 成长卡摘要（文档 7.18 / 18.6）：区分「等我认领」与「等 TA 认领」 */
 function growthSubText(growth) {
   if (!growth) return '';
+  const myConfirm = typeof growth.awaitingMyConfirmCount === 'number'
+    ? growth.awaitingMyConfirmCount
+    : (typeof growth.awaitingConfirmCount === 'number'
+      ? growth.awaitingConfirmCount
+      : (growth.awaitingConfirm ? 1 : 0));
+  const partnerConfirm = typeof growth.awaitingPartnerConfirmCount === 'number'
+    ? growth.awaitingPartnerConfirmCount
+    : 0;
   const parts = [];
-  if (growth.awaitingConfirm) parts.push('有事等你认领');
+  if (myConfirm > 0) parts.push('有事等你认领');
+  else if (partnerConfirm > 0) parts.push('等 TA 认领');
   if (growth.inFlight) parts.push(growth.inFlight + ' 件在档');
   if (growth.archivedCount) parts.push('日志 ' + growth.archivedCount + ' 件');
   return parts.length ? parts.join(' · ') : '起草第一件一起做的事';

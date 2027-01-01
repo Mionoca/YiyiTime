@@ -138,6 +138,17 @@
   color: var(--muted);
 }
 
+.field__sub {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.chip.is-disabled {
+  opacity: 0.55;
+}
+
 .field__input {
   width: 100%;
   min-height: 88rpx;

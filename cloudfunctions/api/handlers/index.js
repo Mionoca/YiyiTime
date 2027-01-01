@@ -48,6 +48,7 @@ module.exports = {
   'ledger.decideView': require('./ledger-access').decideView,
   'ledger.revokeView': require('./ledger-access').revokeView,
   'ledger.cancelView': require('./ledger-access').cancelView,
+  'ledger.ackReject': require('./ledger-access').ackReject,
   'home.get': require('./home').get,
   'reminder.get': require('./reminder').get,
   'reminder.set': require('./reminder').set,

@@ -216,7 +216,7 @@ test('输入框 maxlength 全部走数据绑定，昵称不再硬编码 12', () 
     'miniprogram/pages/bind/index.wxml': ['6', '{{nicknameMax}}'],
     'miniprogram/pages/diary/index.wxml': ['{{contentMax}}'],
     'miniprogram/pages/wish/index.wxml': ['{{noteMax}}', '{{titleMax}}'],
-    'miniprogram/pages/ledger/index.wxml': ['{{amountMaxLength}}', '{{noteMax}}'],
+    'miniprogram/pages/ledger/index.wxml': ['{{amountMaxLength}}', '{{noteMax}}', '{{rejectReasonMax}}'],
     'miniprogram/pages/anniversary/index.wxml': ['{{titleMax}}'],
     'miniprogram/components/mood-picker/index.wxml': ['{{noteMax}}'],
     'miniprogram/pages/growth/index.wxml': ['{{noteMax}}', '{{partMax}}', '{{partMax}}', '{{textMax}}', '{{titleMax}}'],
@@ -240,6 +240,7 @@ test('输入框 maxlength 全部走数据绑定，昵称不再硬编码 12', () 
     assert.strictEqual(wish.data.noteMax, LIMITS.wishNote);
     const ledger = loadPage('miniprogram/pages/ledger/index.js');
     assert.strictEqual(ledger.data.noteMax, LIMITS.ledgerNote);
+    assert.strictEqual(ledger.data.rejectReasonMax, LIMITS.ledgerRejectReason);
     assert.strictEqual(
       ledger.data.amountMaxLength,
       String(Math.floor(LIMITS.ledgerAmountMax / 100)).length + 3,

@@ -26,7 +26,7 @@ const EXPECTED_ACTIONS = [
   'wish.add', 'wish.update', 'wish.setDone', 'wish.remove', 'wish.list',
   'ledger.add', 'ledger.update', 'ledger.remove', 'ledger.list',
   'ledger.requestView', 'ledger.viewRequests', 'ledger.decideView',
-  'ledger.revokeView', 'ledger.cancelView',
+  'ledger.revokeView', 'ledger.cancelView', 'ledger.ackReject',
   'home.get',
   'reminder.get', 'reminder.set', 'reminder.grant',
   'growth.add', 'growth.confirm', 'growth.update', 'growth.remove',

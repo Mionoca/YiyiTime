@@ -56,6 +56,18 @@
       <text class="ledger-bar__btn">去看看 ›</text>
     </view>
 
+    <!-- 0.7 账本被拒未读提示条（M15.1 / 文档 18.6）：申请人点开看拒绝理由后自动消失 -->
+    <view
+      class="ledger-reject-bar"
+      wx:if="{{ledgerRejectNotice}}"
+      bindtap="onTapLedgerRejectNotice"
+      aria-role="button"
+      aria-label="你申请查看 TA 的账本被拒绝了，查看理由"
+    >
+      <text class="ledger-reject-bar__text">你申请查看{{partnerName}}的账本被拒绝了</text>
+      <text class="ledger-reject-bar__btn">查看理由 ›</text>
+    </view>
+
     <!-- 未绑定 / 邀请中：只留一张邀请卡，其他卡片进去也是空态（文档 9.12） -->
     <view class="dk-card invite-card dk-card--tilt-l" wx:if="{{!home.couple}}">
       <view class="dk-tape"></view>
@@ -112,17 +124,24 @@
         <text class="grid__title">写日记</text>
         <text class="grid__sub">{{diarySub}}</text>
       </view>
-      <view class="dk-card grid__item" bindtap="onTapWish" aria-role="button" aria-label="愿望清单">
+      <view class="dk-card grid__item grid__item--wish" bindtap="onTapWish" aria-role="button" aria-label="愿望清单{{wishUndone > 0 ? '，还有 ' + wishUndone + ' 个待完成' : ''}}">
         <text class="grid__icon">★</text>
         <text class="grid__title">愿望清单</text>
         <text class="grid__sub">{{wishSub}}</text>
+        <view wx:if="{{wishUndone > 0}}" class="grid__badges" aria-hidden="true">
+          <view class="grid__badge grid__badge--undone">待完成 {{wishUndone}}</view>
+        </view>
       </view>
-      <!-- M14（17.4）：报平安下线，这一格改为「一起变好」；待认领用角标提示，不单独成点 -->
-      <view class="dk-card grid__item grid__item--growth" bindtap="onTapGrowth" aria-role="button" aria-label="一起变好{{growthAwaiting ? '，有事等你认领' : ''}}">
+      <!-- M14（17.4）+ M15.1（18.6）：一起变好区分待我认领、等TA认领与未完成标志 -->
+      <view class="dk-card grid__item grid__item--growth" bindtap="onTapGrowth" aria-role="button" aria-label="一起变好{{growthAwaitingCount > 0 ? '，' + growthAwaitingCount + ' 件待我认领' : ''}}{{growthAwaitingPartnerCount > 0 ? '，' + growthAwaitingPartnerCount + ' 件等 TA 认领' : ''}}{{growthUndoneCount > 0 ? '，' + growthUndoneCount + ' 件未完成' : ''}}">
         <text class="grid__icon">✦</text>
         <text class="grid__title">一起变好</text>
         <text class="grid__sub">{{growthSub || '起草第一件一起做的事'}}</text>
-        <view wx:if="{{growthAwaiting}}" class="grid__badge" aria-hidden="true">!</view>
+        <view wx:if="{{growthAwaitingCount > 0 || growthAwaitingPartnerCount > 0 || growthUndoneCount > 0}}" class="grid__badges" aria-hidden="true">
+          <view wx:if="{{growthAwaitingCount > 0}}" class="grid__badge grid__badge--confirm">待我认领 {{growthAwaitingCount}}</view>
+          <view wx:if="{{growthAwaitingPartnerCount > 0}}" class="grid__badge grid__badge--waiting">等TA认领 {{growthAwaitingPartnerCount}}</view>
+          <view wx:if="{{growthUndoneCount > 0}}" class="grid__badge grid__badge--undone">未完成 {{growthUndoneCount}}</view>
+        </view>
       </view>
       <view class="dk-card grid__item" bindtap="onTapMoodHistory" aria-role="button" aria-label="心情记录">
         <text class="grid__icon">☀</text>
@@ -182,6 +201,19 @@
         <text wx:else class="pm-note-empty">TA 今天没写备注</text>
       </view>
       <view class="sheet-close" bindtap="onClosePartnerMood" aria-role="button" aria-label="关闭">知道啦</view>
+    </view>
+  </view>
+
+  <!-- 账本查看申请被拒详情（M15.1）：点开即标记已读，关闭后提示条消失 -->
+  <view class="sheet-mask" wx:if="{{ledgerRejectSheet}}" bindtap="onCloseLedgerReject">
+    <view class="sheet" catchtap="noop">
+      <view class="sheet-title">查看申请被拒绝</view>
+      <view class="pm-note">
+        <text wx:if="{{ledgerRejectDetail && ledgerRejectDetail.rejectReason}}">拒绝理由：{{ledgerRejectDetail.rejectReason}}</text>
+        <text wx:else class="pm-note-empty">{{partnerName}}没有填写具体理由</text>
+      </view>
+      <view class="sheet-tip" wx:if="{{ledgerRejectDetail && ledgerRejectDetail.timeText}}">{{ledgerRejectDetail.timeText}} 处理</view>
+      <view class="sheet-close" bindtap="onCloseLedgerReject" aria-role="button" aria-label="关闭">知道了</view>
     </view>
   </view>
 

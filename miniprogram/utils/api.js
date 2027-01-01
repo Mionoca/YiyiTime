@@ -32,6 +32,8 @@ function call(action, payload) {
     .catch((err) => {
       if (err instanceof ApiError) throw err;
       const errMsg = (err && (err.errMsg || err.message)) || '';
+      const errCode = (err && (err.errCode || err.code)) || '';
+      console.error('[api.call]', action, String(errCode || 'NETWORK_ERROR'), String(errMsg));
       // 超时也归入 NETWORK_ERROR（错误码表里没有 TIMEOUT）
       const slow = errMsg.indexOf('timeout') >= 0 || errMsg.indexOf('超时') >= 0;
       throw new ApiError('NETWORK_ERROR', slow ? '网络有点慢，稍后再试' : '网络不太好，请稍后再试');

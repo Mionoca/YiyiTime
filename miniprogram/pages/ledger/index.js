@@ -62,6 +62,15 @@ Page({
     outgoing: [],          // 我是申请人、等对方处理
     granted: [],           // 我已授权的记录（可收回）
     scopeChoice: 'temp',
+    // M15：拒绝查看申请时可填拒绝理由的弹层状态
+    rejectOpen: false,
+    rejectRequestId: '',
+    rejectReason: '',
+    rejectReasonMax: LIMITS.ledgerRejectReason,
+    // M15.1：申请人未读被拒提示条与拒绝理由查看弹层（点开即调 ledger.ackReject 消失）
+    unreadRejection: null,
+    rejectDetailOpen: false,
+    rejectDetail: null,
     todayKey: '',
     maxDate: '',
     categories: constants.LEDGER_CATEGORIES,
@@ -189,12 +198,12 @@ Page({
         // 未绑定（还没住进来 / 已经解绑）时只给自己的账本，不留一个点不动的「TA 的」
         const bound = res && res.bound !== undefined ? !!res.bound : true;
 
-        // M13：partner 视角带 permission（none/pending/approved/expired），me 视角恒为 null
+        // M13/M15.1：partner 视角带 permission（none/pending/approved/rejected/expired），me 视角恒为 null
         const access = res && res.permission ? res.permission : null;
         this._loaded = true;
         // 服务端已给出答案：不管是「有权」还是「没申请过」，都算确知，并且写进快照
         if (this.data.who === 'partner' && bound) this.persistAccess(access);
-        this.setData({
+        const patch = {
           loading: false,
           error: '',
           listError: '',
@@ -212,7 +221,19 @@ Page({
           summaryText: format.formatYuan(summary.total || 0),
           summaryCount: summary.count || 0,
           groups: this.decorate((res && res.items) || [], todayKey),
-        });
+        };
+        if (this.data.who === 'partner' && bound) {
+          if (access && access.status === 'rejected' && !access.rejectRead && access.requestId) {
+            patch.unreadRejection = {
+              requestId: access.requestId,
+              rejectReason: access.rejectReason || '',
+              decidedAt: access.decidedAt || null,
+            };
+          } else {
+            patch.unreadRejection = null;
+          }
+        }
+        this.setData(patch);
         // 主人视角的待办与已授权名单（一次请求）；未绑定没有可申请的对方，跳过
         if (bound && !this._accessLoaded) {
           this._accessLoaded = true;
@@ -507,7 +528,7 @@ Page({
 
   async loadAccess() {
     if (!this.data.bound) {
-      this.setData({ incoming: [], outgoing: [], granted: [], canViewPartner: false });
+      this.setData({ incoming: [], outgoing: [], granted: [], unreadRejection: null, canViewPartner: false });
       return;
     }
     try {
@@ -517,9 +538,64 @@ Page({
         incoming: this.decorateRequests(res && res.incoming),
         outgoing: this.decorateRequests(res && res.outgoing),
         granted: this.decorateRequests(res && res.granted),
+        unreadRejection: (res && res.unreadRejection) || null,
       });
     } catch (err) {
       // 授权摘要失败不影响账本本身：锁态文案仍由 ledger.list 的 permission 决定
+    }
+  },
+
+  /** M15.1：申请人点开被拒提示条或「查看拒绝理由」，弹出理由详情并标记已读让提示消失 */
+  onOpenRejectDetail() {
+    const target = this.data.unreadRejection
+      || (this.data.access && this.data.access.status === 'rejected' ? this.data.access : null);
+    if (!target) return;
+    const todayKey = this.data.todayKey || timeUtil.todayKey();
+    this.setData({
+      rejectDetailOpen: true,
+      rejectDetail: {
+        requestId: target.requestId || '',
+        rejectReason: target.rejectReason || '',
+        timeText: target.decidedAt ? timeUtil.formatTime(target.decidedAt, todayKey) : '',
+      },
+    });
+    if (target.requestId) {
+      return this.ackRejection(target.requestId);
+    }
+  },
+
+  async ackRejection(requestId) {
+    if (!requestId || this._ackingRejectId === requestId) return;
+    this._ackingRejectId = requestId;
+    try {
+      await api.call('ledger.ackReject', { requestId });
+      if (this._unloaded) return;
+      this._pendingAckRejectId = '';
+      const patch = { unreadRejection: null };
+      if (this.data.access && this.data.access.status === 'rejected'
+        && (!this.data.access.requestId || this.data.access.requestId === requestId)) {
+        const nextAccess = Object.assign({}, this.data.access, { rejectRead: true });
+        patch.access = nextAccess;
+        this.persistAccess(nextAccess);
+      } else {
+        const snap = permissionCache.read();
+        if (snap && snap.status === 'rejected' && (!snap.requestId || snap.requestId === requestId)) {
+          this.persistAccess(Object.assign({}, snap, { rejectRead: true }));
+        }
+      }
+      this.setData(patch);
+    } catch (err) {
+      // 失败时留待关闭弹层时再补一次，不阻塞查看理由
+      this._pendingAckRejectId = requestId;
+    } finally {
+      if (this._ackingRejectId === requestId) this._ackingRejectId = '';
+    }
+  },
+
+  onCloseRejectDetail() {
+    this.setData({ rejectDetailOpen: false });
+    if (this._pendingAckRejectId) {
+      return this.ackRejection(this._pendingAckRejectId);
     }
   },
 
@@ -578,19 +654,56 @@ Page({
     }
   },
 
-  /** 主人处理申请：同意 / 拒绝 */
+  /** 主人处理申请：同意直接提交；拒绝弹出理由输入弹层（M15） */
   async onDecideView(e) {
     if (this.data.accessBusy) return;
     const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
     const requestId = ds.id;
     const approve = String(ds.approve) === '1';
     if (!requestId) return;
+    if (!approve) {
+      this.setData({ rejectOpen: true, rejectRequestId: requestId, rejectReason: '' });
+      return;
+    }
     this.setData({ accessBusy: true });
     try {
-      await api.call('ledger.decideView', { requestId, approve });
+      await api.call('ledger.decideView', { requestId, approve: true });
       if (this._unloaded) return;
       this.setData({ accessBusy: false });
-      this.toast(approve ? '同意啦，只有查看权限' : '已经拒绝');
+      this.toast('同意啦，只有查看权限');
+      await Promise.all([this.load(true, true), this.loadAccess()]);
+    } catch (err) {
+      if (this._unloaded) return;
+      this.setData({ accessBusy: false });
+      api.showError(err);
+    }
+  },
+
+  onRejectInput(e) {
+    this.setData({ rejectReason: String((e && e.detail && e.detail.value) || '') });
+  },
+
+  onCloseReject() {
+    if (this.data.accessBusy) return;
+    this.setData({ rejectOpen: false, rejectRequestId: '', rejectReason: '' });
+  },
+
+  /** 确认拒绝：理由可留空，填了则校验长度后随 decideView 提交 */
+  async onConfirmReject() {
+    if (this.data.accessBusy) return;
+    const requestId = this.data.rejectRequestId;
+    if (!requestId) return;
+    const reason = String(this.data.rejectReason || '').trim();
+    if (reason.length > LIMITS.ledgerRejectReason) {
+      this.toast('拒绝理由最多 ' + LIMITS.ledgerRejectReason + ' 字');
+      return;
+    }
+    this.setData({ accessBusy: true });
+    try {
+      await api.call('ledger.decideView', { requestId, approve: false, rejectReason: reason });
+      if (this._unloaded) return;
+      this.setData({ accessBusy: false, rejectOpen: false, rejectRequestId: '', rejectReason: '' });
+      this.toast('已经拒绝');
       await Promise.all([this.load(true, true), this.loadAccess()]);
     } catch (err) {
       if (this._unloaded) return;

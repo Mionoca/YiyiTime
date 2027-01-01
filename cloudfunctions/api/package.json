@@ -5,6 +5,10 @@
   "main": "index.js",
   "private": true,
   "dependencies": {
-    "wx-server-sdk": "~2.4.0"
+    "wx-server-sdk": "~2.4.0",
+    "sax": "1.4.1"
+  },
+  "overrides": {
+    "sax": "1.4.1"
   }
 }

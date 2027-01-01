@@ -240,7 +240,14 @@ test('ledger.list: 伴侣账本只读且只含本段关系期间的账（换绑�
   assert.deepStrictEqual(res.items.map((item) => item.entryId), ['le_now']);
   assert.deepStrictEqual(res.summary, { total: 500, count: 1 });
   assert.deepStrictEqual(res.permission, {
-    status: 'approved', scope: 'permanent', expiresAt: null, requestedAt: NOW.toISOString(),
+    requestId: 'lg_0000000000000001',
+    status: 'approved',
+    scope: 'permanent',
+    expiresAt: null,
+    requestedAt: NOW.toISOString(),
+    decidedAt: NOW.toISOString(),
+    rejectReason: '',
+    rejectRead: false,
   });
 });
 

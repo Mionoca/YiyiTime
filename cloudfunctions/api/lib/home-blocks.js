@@ -105,8 +105,17 @@ async function loadWish(ctx, coupleId) {
   };
 }
 
+/** 判断任务在当前自然日是否属于「已认领但未完成」（M15） */
+function isGrowthUndone(doc, todayKey) {
+  if (!doc || doc.status === 'confirming' || doc.status === 'archived') return false;
+  if (doc.mode === 'daily') {
+    return doc.status === 'active' && doc.lastDoneDate !== todayKey;
+  }
+  return doc.status === 'active' || doc.status === 'harvesting';
+}
+
 /**
- * 成长卡聚合（文档 7.8 / 7.18）：在档列表（≤10 条）一次取回，本地算三个数；
+ * 成长卡聚合（文档 7.8 / 7.18 / 18.3）：在档列表（≤10 条）一次取回，本地算待认领与未完成数；
  * 已归档数量单独 count（归档可以很多，不能整取）。未绑定时整块为 null。
  */
 async function loadGrowth(ctx, coupleId) {
@@ -121,13 +130,22 @@ async function loadGrowth(ctx, coupleId) {
       .count(),
   ]);
   const docs = (res && res.data) || [];
+  const todayKey = time.dateKeyOf(ctx.now);
   const active = docs
     .filter((doc) => doc.status === 'active')
     .sort((a, b) => time.toMillis(a.createdAt) - time.toMillis(b.createdAt));
+  const awaitingMyConfirmCount = docs.filter((doc) => doc.status === 'confirming' && doc.createdBy !== ctx.openid).length;
+  const awaitingPartnerConfirmCount = docs.filter((doc) => doc.status === 'confirming' && doc.createdBy === ctx.openid).length;
+  const undoneCount = docs.filter((doc) => isGrowthUndone(doc, todayKey)).length;
   return {
     inFlight: docs.length,
     firstActiveTitle: active.length ? (active[0].title || '') : null,
-    awaitingConfirm: docs.some((doc) => doc.status === 'confirming'),
+    // M15.1：awaitingConfirm 与 awaitingConfirmCount 严格统计「对方起草、等我认领」的条数
+    awaitingConfirm: awaitingMyConfirmCount > 0,
+    awaitingConfirmCount: awaitingMyConfirmCount,
+    awaitingMyConfirmCount,
+    awaitingPartnerConfirmCount,
+    undoneCount,
     archivedCount: (archivedRes && archivedRes.total) || 0,
   };
 }

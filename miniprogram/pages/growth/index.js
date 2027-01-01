@@ -19,12 +19,18 @@
 const api = require('../../utils/api');
 const constants = require('../../utils/constants');
 const timeUtil = require('../../utils/time');
+const haptics = require('../../utils/haptics');
 
 const LIMITS = constants.LIMITS;
 const CATEGORIES = constants.GROWTH_CATEGORIES;
+const MODES = constants.GROWTH_MODES;
 const CATEGORY_BY_KEY = {};
 CATEGORIES.forEach((item) => {
   CATEGORY_BY_KEY[item.key] = item;
+});
+const MODE_BY_KEY = {};
+MODES.forEach((item) => {
+  MODE_BY_KEY[item.key] = item;
 });
 
 const SEG_POOL = 'pool';
@@ -34,7 +40,7 @@ const LOG_PAGE = 10;
 /** 额度低于这个数才值得再问一次授权（每问一次只换一条额度，问太勤很烦） */
 const SUB_ASK_BELOW = 2;
 
-const EMPTY_FORM = { taskId: '', title: '', category: 'learn', myPart: '', partnerPart: '', note: '' };
+const EMPTY_FORM = { taskId: '', title: '', category: 'learn', mode: 'once', myPart: '', partnerPart: '', note: '' };
 
 function categoryOf(key) {
   return CATEGORY_BY_KEY[key] || CATEGORY_BY_KEY.other;
@@ -50,26 +56,42 @@ function decorateTask(task) {
   const active = task.status === 'active';
   const harvesting = task.status === 'harvesting';
   const mine = !!task.createdByMe;
+  const daily = task.mode === 'daily';
+  const doneToday = daily && !!task.doneToday;
+  const doneDays = typeof task.doneDays === 'number' ? task.doneDays : 0;
   let statusText = '';
   if (confirming) statusText = mine ? '等 TA 认领' : '等你认领';
-  else if (active) statusText = '进行中';
+  else if (active) statusText = daily ? (doneToday ? '今日已完成' : '今日待完成') : '进行中';
   else if (harvesting) statusText = '写收获';
+
+  const modeLabel = daily
+    ? (doneDays > 0 ? '🔁 每日 · 已完成 ' + doneDays + ' 天' : '🔁 每日更新')
+    : '📌 单次任务';
 
   return Object.assign({}, task, {
     emoji: meta.emoji,
     categoryLabel: meta.label,
+    mode: daily ? 'daily' : 'once',
+    modeLabel,
+    doneToday,
+    doneDays,
     statusText,
+    statusTone: (active && daily && doneToday) ? 'daily-done' : task.status,
     canConfirm: confirming && !mine,
     // 自己起草的「待认领」也能删（反悔了），所以 canRemove 与 canConfirm 分开
     canEdit: confirming || active,
     canRemove: confirming || active || harvesting,
-    canDone: active,
+    canDone: active && (!daily || !doneToday),
+    doneBtnText: daily ? '今日完成' : '完成了',
     canHarvest: harvesting,
     canReview: confirming || active || harvesting,
     harvestHint: harvesting
       ? (task.myHarvestWritten ? '等 TA 写完就归档' : '写一句你做到了什么')
       : '',
-    a11y: (meta.label + ' ' + (task.title || '') + ' ' + statusText
+    dailyDoneHint: (active && daily && doneToday)
+      ? ('今天打卡啦，明天 00:00 自动刷新' + (doneDays > 0 ? ' · 累计 ' + doneDays + ' 天' : ''))
+      : '',
+    a11y: (meta.label + ' ' + modeLabel + ' ' + (task.title || '') + ' ' + statusText
       + (task.myPart ? ' 我的部分 ' + task.myPart : '')
       + (task.partnerPart ? ' TA 的部分 ' + task.partnerPart : '')).trim(),
   });
@@ -121,7 +143,7 @@ Page({
     error: '',
     listError: '',
     items: [],
-    stats: { inFlight: 0, awaitingConfirm: 0, archivedCount: 0 },
+    stats: { inFlight: 0, awaitingConfirm: 0, awaitingMyConfirm: 0, awaitingPartnerConfirm: 0, undoneCount: 0, archivedCount: 0 },
     inFlightMax: LIMITS.growthInFlight,
 
     logLoading: false,
@@ -134,9 +156,11 @@ Page({
     // 起草 / 编辑弹层
     formOpen: false,
     editing: false,
+    editingLockedMode: false,
     saving: false,
     form: Object.assign({}, EMPTY_FORM),
     categories: CATEGORIES,
+    modes: MODES,
     titleMax: LIMITS.growthTitle,
     partMax: LIMITS.growthPart,
     noteMax: LIMITS.growthNote,
@@ -304,6 +328,7 @@ Page({
     this.setData({
       formOpen: true,
       editing: false,
+      editingLockedMode: false,
       form: Object.assign({}, EMPTY_FORM),
     });
   },
@@ -314,10 +339,12 @@ Page({
     this.setData({
       formOpen: true,
       editing: true,
+      editingLockedMode: task.status !== 'confirming',
       form: {
         taskId: task.taskId,
         title: task.title || '',
         category: task.category || 'other',
+        mode: task.mode === 'daily' ? 'daily' : 'once',
         myPart: task.myPart || '',
         partnerPart: task.partnerPart || '',
         note: task.note || '',
@@ -327,7 +354,7 @@ Page({
 
   onFormClose() {
     if (this.data.saving) return;
-    this.setData({ formOpen: false, form: Object.assign({}, EMPTY_FORM) });
+    this.setData({ formOpen: false, editingLockedMode: false, form: Object.assign({}, EMPTY_FORM) });
   },
 
   onFormInput(e) {
@@ -341,6 +368,16 @@ Page({
     const key = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) || '';
     if (!key || !CATEGORY_BY_KEY[key]) return;
     this.setData({ 'form.category': key });
+  },
+
+  onPickMode(e) {
+    if (this.data.editingLockedMode) {
+      this.toast('认领后不能改任务类型');
+      return;
+    }
+    const key = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.key) || '';
+    if (!key || !MODE_BY_KEY[key]) return;
+    this.setData({ 'form.mode': key });
   },
 
   async onSubmit() {
@@ -359,6 +396,9 @@ Page({
       partnerPart: String(form.partnerPart || '').trim(),
       note: String(form.note || '').trim(),
     };
+    if (!this.data.editing || !this.data.editingLockedMode) {
+      payload.mode = form.mode === 'daily' ? 'daily' : 'once';
+    }
     try {
       if (this.data.editing) {
         payload.taskId = form.taskId;
@@ -366,7 +406,7 @@ Page({
       } else {
         await api.call('growth.add', payload);
       }
-      this.setData({ saving: false, formOpen: false, form: Object.assign({}, EMPTY_FORM) });
+      this.setData({ saving: false, formOpen: false, editingLockedMode: false, form: Object.assign({}, EMPTY_FORM) });
       this.toast(this.data.editing ? '改好了' : '起草好了，等 TA 认领');
       await this.load(true, true);
       if (this.data.logLoaded) this.loadLog(true, true);
@@ -385,6 +425,8 @@ Page({
     try {
       await api.call('growth.confirm', { taskId: task.taskId });
       this.setData({ saving: false });
+      // 文档 8.9：认领成功是「一起开始」的正反馈时刻，给一次轻振动（「我的」里可关掉）
+      haptics.light();
       this.toast('你们一起开始了');
       await this.load(true, true);
       // 正反馈时刻顺手问一次授权（文档 7.18）
@@ -402,7 +444,7 @@ Page({
     try {
       await api.call('growth.done', { taskId: task.taskId });
       this.setData({ saving: false });
-      this.toast('厉害了，各写一句收获吧');
+      this.toast(task.mode === 'daily' ? '今天打卡完成啦，明天 00:00 自动刷新' : '厉害了，各写一句收获吧');
       await this.load(true, true);
       this.maybeAskTaskSubscribe();
     } catch (err) {

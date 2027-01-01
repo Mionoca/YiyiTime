@@ -39,7 +39,9 @@
 
 .gi__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8rpx;
   margin-top: 8rpx;
 }
 
@@ -52,7 +54,7 @@
   border-radius: var(--radius-sm);
 }
 
-/* 待认领用黄色提醒（等人的事最要紧），进行中用底色，写收获用红 */
+/* 待认领用黄色提醒（等人的事最要紧），进行中用底色，写收获用红，每日已打卡用浅青 */
 .gi__chip--confirming {
   background-color: var(--marker-yellow);
 }
@@ -62,8 +64,21 @@
   background-color: var(--marker-red);
 }
 
+.gi__chip--daily-done {
+  color: var(--ink);
+  background-color: var(--marker-teal);
+}
+
+.gi__mode {
+  padding: 2rpx 10rpx;
+  font-size: 20rpx;
+  color: var(--ink);
+  background-color: var(--wall);
+  border: 2rpx dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
 .gi__cat {
-  margin-left: 12rpx;
   font-size: 20rpx;
   color: var(--muted);
 }
@@ -112,6 +127,10 @@
   margin-top: 12rpx;
   font-size: 22rpx;
   color: var(--marker-red);
+}
+
+.gi__hint--done {
+  color: var(--muted);
 }
 
 .gi__ops {

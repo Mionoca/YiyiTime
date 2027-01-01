@@ -32,6 +32,23 @@
       >›</view>
     </view>
 
+    <!-- 申请人视角（M15.1）：查看对方账本被拒绝的未读消息提示，点开查看理由后消失 -->
+    <view
+      wx:if="{{bound && unreadRejection}}"
+      class="access access--rejected"
+      bindtap="onOpenRejectDetail"
+      aria-role="button"
+      aria-label="你申请查看 TA 的账本被拒绝了，查看理由"
+    >
+      <view class="access__row">
+        <view class="access__info">
+          <text class="access__title access__title--rejected">你申请查看{{partnerName}}的账本被拒绝了</text>
+          <text class="access__time">点开查看拒绝理由</text>
+        </view>
+        <text class="access__btn">查看理由 ›</text>
+      </view>
+    </view>
+
     <!-- 主人视角（M13）：TA 想看看你的账本（待处理）+ 已授权名单（可收回） -->
     <view wx:if="{{who === 'me' && incoming.length}}" class="access">
       <view class="access__title">TA 想看看你的账本</view>
@@ -90,6 +107,15 @@
       <view class="lock__icon" aria-hidden="true">🔒</view>
       <view class="lock__title">TA 的账本是 TA 的隐私</view>
       <view wx:if="{{access.status === 'pending'}}" class="lock__text">已经跟 TA 申请了，等 TA 同意</view>
+      <view wx:elif="{{access.status === 'rejected' && !access.rejectRead}}" class="lock__rejected">
+        <view class="lock__text lock__text--rejected">TA 暂时拒绝了你的查看申请</view>
+        <view
+          class="lock__reason-btn"
+          bindtap="onOpenRejectDetail"
+          aria-role="button"
+          aria-label="查看拒绝理由"
+        >查看拒绝理由 ›</view>
+      </view>
       <view wx:elif="{{access.status === 'expired'}}" class="lock__text">临时查看过期了，可以再问一次</view>
       <view wx:else class="lock__text">想看得先问一句，TA 同意后才能看</view>
 
@@ -123,7 +149,7 @@
           bindtap="onRequestView"
           aria-role="button"
           aria-label="向 TA 申请查看账本"
-        >{{accessBusy ? '正在发…' : '申请查看'}}</view>
+        >{{accessBusy ? '正在发…' : (access && access.status === 'rejected' && !access.rejectRead ? '重新申请查看' : '申请查看')}}</view>
       </block>
     </view>
 
@@ -281,6 +307,56 @@
         aria-role="button"
         aria-label="删除这笔"
       >删除这笔</view>
+    </view>
+  </bottom-sheet>
+
+  <!-- M15：拒绝查看申请时可选填写拒绝理由 -->
+  <bottom-sheet
+    show="{{rejectOpen}}"
+    title="拒绝查看申请"
+    mask-closable="{{!accessBusy}}"
+    above-tab-bar="{{true}}"
+    bind:close="onCloseReject"
+  >
+    <view class="form">
+      <view class="field">
+        <text class="field__label">拒绝理由（选填）</text>
+        <textarea
+          class="field__area"
+          value="{{rejectReason}}"
+          maxlength="{{rejectReasonMax}}"
+          placeholder="可以告诉 TA 原因，也可以不填直接拒绝"
+          placeholder-class="input-placeholder"
+          bindinput="onRejectInput"
+          auto-height
+        />
+        <view class="field__count">{{rejectReason.length}}/{{rejectReasonMax}}</view>
+      </view>
+      <button
+        class="btn-primary btn-solid form__save"
+        bindtap="onConfirmReject"
+        disabled="{{accessBusy}}"
+      >{{accessBusy ? '处理中…' : '确认拒绝'}}</button>
+    </view>
+  </bottom-sheet>
+
+  <!-- M15.1：申请人点开被拒提示条查看拒绝理由（点开即标记已读，关闭后提示消失） -->
+  <bottom-sheet
+    show="{{rejectDetailOpen}}"
+    title="查看申请被拒绝"
+    above-tab-bar="{{true}}"
+    bind:close="onCloseRejectDetail"
+  >
+    <view class="form">
+      <view class="lock__reason">
+        <text wx:if="{{rejectDetail && rejectDetail.rejectReason}}" class="lock__reason-text">拒绝理由：{{rejectDetail.rejectReason}}</text>
+        <text wx:else class="lock__reason-empty">{{partnerName}}没有填写具体理由</text>
+      </view>
+      <view wx:if="{{rejectDetail && rejectDetail.timeText}}" class="reject-detail__time">{{rejectDetail.timeText}} 处理</view>
+      <button
+        class="btn-primary btn-solid form__save"
+        bindtap="onCloseRejectDetail"
+      >知道了</button>
     </view>
   </bottom-sheet>
 </view>

@@ -41,10 +41,14 @@ function read(nowMs) {
     const now = typeof nowMs === 'number' ? nowMs : Date.now();
     if (!savedAt || now - savedAt >= TTL_MS) return null;
     return {
+      requestId: raw.requestId || '',
       status: raw.status || 'none',
       scope: raw.scope === 'permanent' ? 'permanent' : 'temp',
       expiresAt: raw.expiresAt || null,
       requestedAt: raw.requestedAt || null,
+      decidedAt: raw.decidedAt || null,
+      rejectReason: raw.rejectReason || '',
+      rejectRead: !!raw.rejectRead,
     };
   } catch (err) {
     return null;
@@ -62,10 +66,14 @@ function write(permission) {
   try {
     wx.setStorageSync(STORAGE_KEY, {
       key,
+      requestId: p.requestId || '',
       status: p.status || 'none',
       scope: p.scope === 'permanent' ? 'permanent' : 'temp',
       expiresAt: p.expiresAt || null,
       requestedAt: p.requestedAt || null,
+      decidedAt: p.decidedAt || null,
+      rejectReason: p.rejectReason || '',
+      rejectRead: !!p.rejectRead,
       savedAt: Date.now(),
     });
   } catch (err) {

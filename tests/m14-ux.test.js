@@ -306,6 +306,113 @@ test('头像：基础库没有 cropImage 时直接上传原图，不能卡住或
   }
 });
 
+test('头像：cropImage 失败（非取消）时退回原图上传，不能静默死掉', async () => {
+  const uploaded = [];
+  installWx({
+    showToast: () => {},
+    chooseMedia: (opts) => opts.success({ tempFiles: [{ tempFilePath: '/tmp/raw.png' }] }),
+    // 真机上的典型失败：裁剪服务不可用 / 图片过大
+    cropImage: (opts) => opts.fail({ errMsg: 'cropImage:fail system error' }),
+  });
+  api.call = async (action, payload) => {
+    if (action === 'user.updateProfile') return { user: { openid: 'oA', avatarFileID: payload.avatarFileID } };
+    throw new Error('unexpected action: ' + action);
+  };
+  api.showError = () => {};
+  const realUpload = upload.uploadAvatar;
+  upload.uploadAvatar = async (filePath) => {
+    uploaded.push(filePath);
+    return 'cloud://test-env/avatars/raw.png';
+  };
+  try {
+    const page = instantiate(loadPage(PROFILE));
+    await page.onChooseAvatarTap();
+    assert.deepStrictEqual(uploaded, ['/tmp/raw.png'], '裁剪失败要退回原图，否则头像永远换不了');
+  } finally {
+    upload.uploadAvatar = realUpload;
+    restoreWx();
+  }
+});
+
+test('头像：cropImage 同步抛错（老基础库）也不能卡住', async () => {
+  const uploaded = [];
+  installWx({
+    showToast: () => {},
+    chooseMedia: (opts) => opts.success({ tempFiles: [{ tempFilePath: '/tmp/raw.png' }] }),
+    cropImage: () => { throw new Error('cropImage is not a function'); },
+  });
+  api.call = async (action, payload) => {
+    if (action === 'user.updateProfile') return { user: { openid: 'oA', avatarFileID: payload.avatarFileID } };
+    throw new Error('unexpected action: ' + action);
+  };
+  api.showError = () => {};
+  const realUpload = upload.uploadAvatar;
+  upload.uploadAvatar = async (filePath) => {
+    uploaded.push(filePath);
+    return 'cloud://test-env/avatars/raw.png';
+  };
+  try {
+    const page = instantiate(loadPage(PROFILE));
+    await page.onChooseAvatarTap();
+    assert.deepStrictEqual(uploaded, ['/tmp/raw.png'], '同步抛错也要退回原图');
+  } finally {
+    upload.uploadAvatar = realUpload;
+    restoreWx();
+  }
+});
+
+test('头像：开发者工具里跳过裁剪（模拟器的 cropImage 不回回调），直接传原图', async () => {
+  const uploaded = [];
+  let cropCalls = 0;
+  installWx({
+    showToast: () => {},
+    getDeviceInfo: () => ({ platform: 'devtools', system: 'Windows 10' }),
+    chooseMedia: (opts) => opts.success({ tempFiles: [{ tempFilePath: '/tmp/raw.png' }] }),
+    // 模拟器里的真实表现：调了但永远不回调 —— 只要被调用就算失败
+    cropImage: () => { cropCalls += 1; },
+  });
+  api.call = async (action, payload) => {
+    if (action === 'user.updateProfile') return { user: { openid: 'oA', avatarFileID: payload.avatarFileID } };
+    throw new Error('unexpected action: ' + action);
+  };
+  api.showError = () => {};
+  const realUpload = upload.uploadAvatar;
+  upload.uploadAvatar = async (filePath) => {
+    uploaded.push(filePath);
+    return 'cloud://test-env/avatars/raw.png';
+  };
+  try {
+    const page = instantiate(loadPage(PROFILE));
+    await page.onChooseAvatarTap();
+    assert.strictEqual(cropCalls, 0, 'devtools 不该调 cropImage');
+    assert.deepStrictEqual(uploaded, ['/tmp/raw.png'], 'devtools 直接上传原图');
+  } finally {
+    upload.uploadAvatar = realUpload;
+    restoreWx();
+  }
+});
+
+test('头像：用户在裁剪页取消，保留原头像、不上传', async () => {
+  let uploaded = 0;
+  installWx({
+    showToast: () => {},
+    chooseMedia: (opts) => opts.success({ tempFiles: [{ tempFilePath: '/tmp/raw.png' }] }),
+    cropImage: (opts) => opts.fail({ errMsg: 'cropImage:fail cancel' }),
+  });
+  api.call = async () => { throw new Error('不该发请求'); };
+  api.showError = () => {};
+  const realUpload = upload.uploadAvatar;
+  upload.uploadAvatar = async () => { uploaded += 1; return 'x'; };
+  try {
+    const page = instantiate(loadPage(PROFILE));
+    await page.onChooseAvatarTap();
+    assert.strictEqual(uploaded, 0, '裁剪页取消不是失败，不该退回原图上传');
+  } finally {
+    upload.uploadAvatar = realUpload;
+    restoreWx();
+  }
+});
+
 test('头像：用户取消选图不弹错误、也不上传', async () => {
   const toasts = [];
   let uploaded = 0;
@@ -333,6 +440,7 @@ test('头像渲染：aspectFill 保持比例 + object-position 偏上，避免�
   // 比例不拉伸靠 mode="aspectFill"，裁剪位置靠 object-position 兜底偏上
   const cases = [
     ['miniprogram/pages/profile/index.wxml', 'miniprogram/pages/profile/index.wxss', /\.avatar-img\s*\{[\s\S]*?\}/],
+    ['miniprogram/pages/bind/index.wxml', 'miniprogram/pages/bind/index.wxss', /\.avatar-img\s*\{[\s\S]*?\}/],
     ['miniprogram/components/avatar-bubble/index.wxml', 'miniprogram/components/avatar-bubble/index.wxss', /\.avatar\s*\{[\s\S]*?\}/],
   ];
   cases.forEach(([wxmlRel, wxssRel, pattern]) => {
@@ -343,6 +451,30 @@ test('头像渲染：aspectFill 保持比例 + object-position 偏上，避免�
     assert.ok(rule, wxssRel + ' 里找不到头像样式');
     assert.ok(/object-position:\s*center\s+30%/.test(rule[0]), wxssRel + ' 的头像要偏上对齐（center 30%）');
   });
+});
+
+test('头像容器：避开 style: v2 的 button 默认 184px 宽度劫持，保持 1:1 正圆', () => {
+  const profileWxml = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/profile/index.wxml'), 'utf8');
+  const profileWxss = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/profile/index.wxss'), 'utf8');
+  assert.ok(!/<button\b[^>]*avatar-btn/.test(profileWxml), '我的页头像不再用 button，防止 v2 宽度 184px 拉成椭圆');
+  assert.ok(/<view\b[^>]*class="avatar-btn"[^>]*aria-role="button"/.test(profileWxml), '我的页头像用 view 且保留无障碍按钮角色');
+  const profileBtn = profileWxss.match(/\.avatar-btn\s*\{[\s\S]*?\}/);
+  assert.ok(profileBtn, '我的页缺少 .avatar-btn 样式');
+  assert.match(profileBtn[0], /width:\s*128rpx;/);
+  assert.match(profileBtn[0], /height:\s*128rpx;/);
+  assert.match(profileBtn[0], /border-radius:\s*50%;/);
+  assert.match(profileBtn[0], /box-shadow:\s*4rpx\s+4rpx\s+0\s+var\(--marker-yellow\);/);
+  const profileTip = profileWxss.match(/\.avatar-tip\s*\{[\s\S]*?\}/);
+  assert.ok(profileTip && /text-align:\s*center;/.test(profileTip[0]), '改用 view 后换头像文字必须显式居中');
+
+  const bindWxss = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/bind/index.wxss'), 'utf8');
+  const bindBtn = bindWxss.match(/\.section\s+button\.avatar-btn\s*\{[\s\S]*?\}/);
+  assert.ok(bindBtn, '绑定页头像必须用高于 button:not([size="mini"]) 的选择器（.section button.avatar-btn）');
+  assert.match(bindBtn[0], /width:\s*200rpx;/);
+  assert.match(bindBtn[0], /min-width:\s*0;/);
+  assert.match(bindBtn[0], /height:\s*200rpx;/);
+  assert.match(bindBtn[0], /border-radius:\s*50%;/);
+  assert.match(bindBtn[0], /box-shadow:\s*4rpx\s+4rpx\s+0\s+var\(--marker-yellow\);/);
 });
 
 /* ── 隐私授权被拦之后，必须有「可以点同意」的地方（M14 修订） ────────────── */

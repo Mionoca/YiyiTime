@@ -9,7 +9,8 @@
     <view class="gi__head-main">
       <view class="gi__title">{{task.title}}</view>
       <view class="gi__meta">
-        <text class="gi__chip gi__chip--{{task.status}}">{{task.statusText}}</text>
+        <text class="gi__chip gi__chip--{{task.statusTone || task.status}}">{{task.statusText}}</text>
+        <text wx:if="{{task.modeLabel}}" class="gi__mode">{{task.modeLabel}}</text>
         <text class="gi__cat">{{task.categoryLabel}}</text>
       </view>
     </view>
@@ -28,6 +29,7 @@
 
   <view wx:if="{{task.note}}" class="gi__note">{{task.note}}</view>
   <view wx:if="{{task.harvestHint}}" class="gi__hint">{{task.harvestHint}}</view>
+  <view wx:if="{{task.dailyDoneHint}}" class="gi__hint gi__hint--done">{{task.dailyDoneHint}}</view>
 
   <view class="gi__ops">
     <view
@@ -42,8 +44,8 @@
       class="gi__btn gi__btn--primary"
       catchtap="onDone"
       aria-role="button"
-      aria-label="标记为完成了"
-    >完成了</view>
+      aria-label="{{task.doneBtnText || '标记为完成了'}}"
+    >{{task.doneBtnText || '完成了'}}</view>
     <view
       wx:if="{{task.canHarvest}}"
       class="gi__btn gi__btn--primary"

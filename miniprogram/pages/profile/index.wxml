@@ -10,24 +10,27 @@
   <block wx:if="{{home}}">
     <!-- 资料卡 -->
     <view class="card profile-card">
-      <!-- M14（17.7）：不再用 chooseAvatar（只能取微信头像/拍照），改为相册选图 + 1:1 裁剪 -->
-      <button class="avatar-btn" bindtap="onChooseAvatarTap" aria-label="从相册换一张头像">
+      <!-- M14（17.7）：不再用 chooseAvatar（只能取微信头像/拍照），改为相册选图 + 1:1 裁剪；
+           改用 view 而非 button，避开 style: v2 下 button:not([size='mini']) { width: 184px } 把正圆拉成扁椭圆 -->
+      <view class="avatar-btn" bindtap="onChooseAvatarTap" aria-role="button" aria-label="从相册换一张头像">
         <image class="avatar-img" src="{{avatarPreview}}" mode="aspectFill" />
         <view class="avatar-tip">换头像</view>
-      </button>
+      </view>
       <view class="profile-main">
-        <input
-          class="nickname-input"
-          type="nickname"
-          value="{{nickname}}"
-          maxlength="{{nicknameMax}}"
-          placeholder="你的昵称"
-          placeholder-class="input-placeholder"
-          bindinput="onNicknameInput"
-        />
+        <view class="profile-row">
+          <input
+            class="nickname-input"
+            type="nickname"
+            value="{{nickname}}"
+            maxlength="{{nicknameMax}}"
+            placeholder="你的昵称"
+            placeholder-class="input-placeholder"
+            bindinput="onNicknameInput"
+          />
+          <view class="save-btn" bindtap="onSaveNickname" aria-role="button" aria-disabled="{{saving}}">{{saving ? '保存中…' : '保存'}}</view>
+        </view>
         <view class="bind-state">{{bindStateText}}</view>
       </view>
-      <view class="save-btn" bindtap="onSaveNickname" aria-disabled="{{saving}}">{{saving ? '保存中…' : '保存'}}</view>
     </view>
 
     <!-- 我们的日子 -->
@@ -65,23 +68,25 @@
 
     <!-- 更多（文档 8.3.6；振动反馈是可用功能，文档 8.9） -->
     <view class="card list-card">
-      <!-- 每日提醒（M10）：开关 + 时间；模板没配 / 未绑定时整行不可开 -->
-      <view class="list-item list-item--stack">
+      <!-- 每日提醒（M10；M14 起语义是「该写日记了」）：开关 + 时间。
+           模板 ID 没配时整行不出现——正式版不给用户留一个灰掉的半成品开关；
+           读不到设置、或存量已开启（必须能关掉）时才显示这一行。 -->
+      <view class="list-item list-item--stack" wx:if="{{reminderError || reminder.configured || reminder.enabled}}">
         <view class="list-row">
           <view class="list-main">
             <text>每日提醒</text>
             <!-- 先排除「用不了」的状态，再谈开没开：否则异常数据会显示「会提醒你」但永远发不出去 -->
             <text class="list-sub" wx:if="{{reminderError}}">设置暂时读不到，下拉刷新试试</text>
-            <text class="list-sub" wx:elif="{{!reminder.configured}}">提醒还没开通</text>
+            <text class="list-sub" wx:elif="{{!reminder.configured}}">提醒已经停用，可以把这个开关关掉</text>
             <text class="list-sub" wx:elif="{{!bound}}">绑定后可用</text>
-            <text class="list-sub" wx:elif="{{reminder.enabled && reminder.quota > 0}}">到点还没报平安就提醒你 · 还能提醒 {{reminder.quota}} 次</text>
+            <text class="list-sub" wx:elif="{{reminder.enabled && reminder.quota > 0}}">到点还没写日记就提醒你 · 还能提醒 {{reminder.quota}} 次</text>
             <text class="list-sub" wx:elif="{{reminder.enabled}}">额度用完了，关掉再开一次会重新问授权</text>
-            <text class="list-sub" wx:else>到点提醒你给 TA 报平安</text>
+            <text class="list-sub" wx:else>到点提醒你写日记</text>
           </view>
-          <!-- 已开启的提醒即便未绑定也要能关掉（服务端 set(false) 不要求绑定） -->
+          <!-- 已开启的提醒即便未绑定 / 模板停用也要能关掉：关掉这条路径不受 configured 限制 -->
           <switch
             checked="{{reminder.enabled}}"
-            disabled="{{reminderSaving || reminderError || !reminder.configured || (!bound && !reminder.enabled)}}"
+            disabled="{{reminderSaving || reminderError || (!reminder.enabled && (!reminder.configured || !bound))}}"
             bindchange="onToggleReminder"
             color="#C96F5A"
           />
@@ -125,11 +130,12 @@
       </view>
       <view class="list-item">
         <text>关于小怡怡安</text>
-        <text class="list-version">{{appVersion}}</text>
+        <!-- 正式版一定有版本号；取不到（开发者工具 / 体验版）就不显示，不留「内测版」字样 -->
+        <text class="list-version" wx:if="{{appVersion}}">{{appVersion}}</text>
       </view>
     </view>
 
-    <!-- 文档 11.6：数据与隐私说明（体验版阶段以此为准，正式上线前补完整协议） -->
+    <!-- 文档 11.6：数据与隐私说明（正式版口径：说明本身即规则，完整指引以公众平台公示为准） -->
     <bottom-sheet show="{{privacySheet}}" title="数据与隐私" above-tab-bar="{{true}}" bind:close="onCloseDataPrivacy">
       <view class="privacy-section" wx:for="{{privacySections}}" wx:key="title">
         <view class="privacy-section__title">{{item.title}}</view>
